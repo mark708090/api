@@ -69,7 +69,7 @@ Alternatively, you can use Lambda Function URL to replace ALB, see [example](htt
 
 Please follow the steps below to deploy the Bedrock Proxy APIs into your AWS account. Only supports regions where Amazon Bedrock is available (such as `us-west-2`). The deployment will take approximately **3-5 minutes** 🕒.
 
-**Step 1: Create your own custom API key (Optional)**
+**Step 1: Create your own custom API key (required)**
 
 > **Note:** This step is to use any string (without spaces) you like to create a custom API Key (credential) that will be used to access the proxy API later. This key does not have to match your actual OpenAI key, and you don't need to have an OpenAI API key. It is recommended that you take this step and ensure that you keep the key safe and private.
 
@@ -87,28 +87,14 @@ Please follow the steps below to deploy the Bedrock Proxy APIs into your AWS acc
 
 **Step 2: Deploy the CloudFormation stack**
 
-1. Sign in to AWS Management Console, switch to the region to deploy the CloudFormation Stack to.
-2. Click the following button to launch the CloudFormation Stack in that region. Choose one of the following:
-   - **ALB + Lambda**
-
-      [![Launch Stack](assets/launch-stack.png)](https://console.aws.amazon.com/cloudformation/home#/stacks/create/template?stackName=BedrockProxyAPI&templateURL=https://aws-gcr-solutions.s3.amazonaws.com/bedrock-access-gateway/latest/BedrockProxy.template)
-   - **ALB + Fargate**
-   
-      [![Launch Stack](assets/launch-stack.png)](https://console.aws.amazon.com/cloudformation/home#/stacks/create/template?stackName=BedrockProxyAPI&templateURL=https://aws-gcr-solutions.s3.amazonaws.com/bedrock-access-gateway/latest/BedrockProxyFargate.template)
-3. Click "Next".
-4. On the "Specify stack details" page, provide the following information:
-    - Stack name: Change the stack name if needed.
-    - ApiKeyParam (if you set up an API key in Step 1): Enter the parameter name you used for storing the API key (e.g., `BedrockProxyAPIKey`). If you did not set up an API key, leave this field blank. Click "Next".
-5. On the "Configure stack options" page, you can leave the default settings or customize them according to your needs.
-6. Click "Next".
-7. On the "Review" page, review the details of the stack you're about to create. Check the "I acknowledge that AWS CloudFormation might create IAM resources" checkbox at the bottom.
-8. Click "Create stack".
-
-That is it! 🎉 Once deployed, click the CloudFormation stack and go to **Outputs** tab, you can find the API Base URL from `APIBaseUrl`, the value should look like `http://xxxx.xxx.elb.amazonaws.com/api/v1`.
+1. Build this revision for ARM64 using `src/Dockerfile` for Lambda or `src/Dockerfile_ecs` for Fargate. Push the single-platform image to private ECR in the stack account and region. Record its repository name and digest.
+2. Upload the [Lambda template](deployment/BedrockProxy.template) or [Fargate template](deployment/BedrockProxyFargate.template) from this checkout to CloudFormation.
+3. Set `ApiKeyParam` to the SSM SecureString parameter name from step 1. Supply `ImageRepository` and `ImageDigest` (including the `sha256:` prefix). Set `ApiDomainName` to your DNS name and `CertificateArn` to the ARN of an issued regional ACM certificate covering that name.
+4. Review the IAM permissions and change set. After deploying, point DNS at the `LoadBalancerDnsName` output. Verify the certificate before using the HTTPS `APIBaseUrl`. When migrating, update clients, close the old HTTP endpoint and rotate any keys previously sent over HTTP.
 
 ### SDK/API Usage
 
-All you need is the API Key and the API Base URL. If you didn't set up your own key, then the default API Key (`bedrock`) will be used.
+The gateway requires an API key at startup. Browser access defaults to same-origin. To allow additional trusted origins, list them in the comma-separated `CORS_ORIGINS` environment variable.
 
 Now, you can try out the proxy APIs. Let's say you want to test Claude 3 Sonnet model (model ID: `anthropic.claude-3-sonnet-20240229-v1:0`)...
 
@@ -223,11 +209,18 @@ Note that not all models are available in those regions.
 
 Yes, you can clone the repo and build the container image by yourself (`src/Dockerfile`) and then push to your ECR repo. You can use `scripts/push-to-ecr.sh`
 
-Replace the repo url in the CloudFormation template before you deploy.
+Pass the repository name and image digest as stack parameters.
 
 ### Can I run this locally
 
-Yes, you can run this locally.
+Start the service in Bash from the `src` directory.
+
+```bash
+read -rsp "API key: " API_KEY
+echo
+API_KEY="$API_KEY" uvicorn api.app:app --host 127.0.0.1 --port 8000
+unset API_KEY
+```
 
 The API base url should look like `http://localhost:8000/api/v1`.
 

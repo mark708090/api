@@ -4,8 +4,29 @@
   "Parameters": {
     "ApiKeyParam": {
       "Type": "String",
-      "Default": "",
-      "Description": "The parameter name in System Manager used to store the API Key, leave blank to use a default key"
+      "AllowedPattern": "^[a-zA-Z0-9_.-]+$",
+      "Description": "Name of the SSM SecureString holding the API key"
+    },
+    "CertificateArn": {
+      "Type": "String",
+      "AllowedPattern": "^arn:[^:]+:acm:[^:]+:[0-9]{12}:certificate/[a-zA-Z0-9-]+$",
+      "Description": "ACM certificate covering ApiDomainName in this region"
+    },
+    "ApiDomainName": {
+      "Type": "String",
+      "AllowedPattern": "^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?[.])+[a-zA-Z]{2,63}$",
+      "Description": "DNS name to point to the load balancer, without scheme or path"
+    },
+    "ImageRepository": {
+      "Type": "String",
+      "Default": "bedrock-proxy-api-ecs",
+      "AllowedPattern": "^[a-z0-9][a-z0-9._/-]+$",
+      "Description": "ECR repository in this account and region"
+    },
+    "ImageDigest": {
+      "Type": "String",
+      "AllowedPattern": "^sha256:[0-9a-f]{64}$",
+      "Description": "Digest of the image built from this revision"
     }
   },
   "Resources": {
@@ -251,9 +272,6 @@
             {
               "Action": [
                 "ecr:GetAuthorizationToken",
-                "ecr:BatchCheckLayerAvailability",
-                "ecr:GetDownloadUrlForLayer",
-                "ecr:BatchGetImage",
                 "logs:CreateLogStream",
                 "logs:PutLogEvents"
               ],
@@ -268,22 +286,8 @@
               ],
               "Effect": "Allow",
               "Resource": {
-                "Fn::Join": [
-                  "",
-                  [
-                    "arn:aws:ecr:",
-                    {
-                      "Ref": "AWS::Region"
-                    },
-                    ":366590864501:repository/bedrock-proxy-api-ecs"
-                  ]
-                ]
+                "Fn::Sub": "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/${ImageRepository}"
               }
-            },
-            {
-              "Action": "ecr:GetAuthorizationToken",
-              "Effect": "Allow",
-              "Resource": "*"
             }
           ],
           "Version": "2012-10-17"
@@ -438,20 +442,7 @@
             ],
             "Essential": true,
             "Image": {
-              "Fn::Join": [
-                "",
-                [
-                  "366590864501.dkr.ecr.",
-                  {
-                    "Ref": "AWS::Region"
-                  },
-                  ".",
-                  {
-                    "Ref": "AWS::URLSuffix"
-                  },
-                  "/bedrock-proxy-api-ecs:latest"
-                ]
-              ]
+              "Fn::Sub": "${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${ImageRepository}@${ImageDigest}"
             },
             "Name": "proxy-api",
             "PortMappings": [
@@ -551,7 +542,6 @@
       },
       "DependsOn": [
         "ProxyALBListener933E9515",
-        "ProxyALBListenerTargetsGroup187739FA",
         "ProxyTaskRoleDefaultPolicy933321B8",
         "ProxyTaskRole5DB6A540"
       ],
@@ -655,10 +645,10 @@
         "SecurityGroupIngress": [
           {
             "CidrIp": "0.0.0.0/0",
-            "Description": "Allow from anyone on port 80",
-            "FromPort": 80,
+            "Description": "HTTPS to the public load balancer",
+            "FromPort": 443,
             "IpProtocol": "tcp",
-            "ToPort": 80
+            "ToPort": 443
           }
         ],
         "VpcId": {
@@ -707,8 +697,16 @@
         "LoadBalancerArn": {
           "Ref": "ProxyALB87756780"
         },
-        "Port": 80,
-        "Protocol": "HTTP"
+        "Port": 443,
+        "Protocol": "HTTPS",
+        "SslPolicy": "ELBSecurityPolicy-TLS13-1-2-2021-06",
+        "Certificates": [
+          {
+            "CertificateArn": {
+              "Ref": "CertificateArn"
+            }
+          }
+        ]
       },
       "Metadata": {
         "aws:cdk:path": "BedrockProxyFargate/Proxy/ALB/Listener/Resource"
@@ -767,18 +765,15 @@
     "APIBaseUrl": {
       "Description": "Proxy API Base URL (OPENAI_API_BASE)",
       "Value": {
-        "Fn::Join": [
-          "",
-          [
-            "http://",
-            {
-              "Fn::GetAtt": [
-                "ProxyALB87756780",
-                "DNSName"
-              ]
-            },
-            "/api/v1"
-          ]
+        "Fn::Sub": "https://${ApiDomainName}/api/v1"
+      }
+    },
+    "LoadBalancerDnsName": {
+      "Description": "DNS target for the API domain",
+      "Value": {
+        "Fn::GetAtt": [
+          "ProxyALB87756780",
+          "DNSName"
         ]
       }
     }
