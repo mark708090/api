@@ -1,28 +1,34 @@
+import hmac
 import os
 from typing import Annotated
 
 import boto3
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from api.setting import DEFAULT_API_KEYS
 
-api_key_param = os.environ.get("API_KEY_PARAM_NAME")
-if api_key_param:
-    ssm = boto3.client("ssm")
-    api_key = ssm.get_parameter(Name=api_key_param, WithDecryption=True)["Parameter"][
-        "Value"
-    ]
-else:
-    api_key = DEFAULT_API_KEYS
+def _load_api_key() -> bytes:
+    """Require a usable credential at startup. Never fall back after an AWS error."""
+    param = os.environ.get("API_KEY_PARAM_NAME")
+    if param:
+        response = boto3.client("ssm").get_parameter(Name=param, WithDecryption=True)
+        key = response["Parameter"]["Value"]
+    else:
+        key = os.environ.get("API_KEY")
 
+    if not isinstance(key, str) or not key or any(c.isspace() for c in key):
+        raise RuntimeError("Configure a non-empty API key without whitespace before starting the gateway")
+    return key.encode("utf-8")
+
+
+api_key = _load_api_key()
 security = HTTPBearer()
 
 
 def api_key_auth(
-    credentials: Annotated[HTTPAuthorizationCredentials, Depends(security)]
+    credentials: Annotated[HTTPAuthorizationCredentials, Depends(security)],
 ):
-    if credentials.credentials != api_key:
+    if not hmac.compare_digest(credentials.credentials.encode("utf-8"), api_key):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API Key"
         )
