@@ -1,26 +1,8 @@
-# Security
+# HTTPS and gateway credentials
 
-This document details the security configuration required for the solution. In particular, it covers:
+The supplied Lambda and Fargate templates accept public traffic on HTTPS port 443. The Fargate target group still uses HTTP inside the VPC, restricted to the load balancer security group. Clients must connect to the certificate hostname.
 
-- **HTTPS Setup**
-
-Following these guidelines will help ensure that traffic is encrypted over the public network.
-
----
-
-## 1. HTTPS Authentication with the ALB
-
-### Overview
-
-Using HTTPS on your ALB guarantees that all client-to-ALB communication is encrypted. This is achieved by:
-- **Obtaining and managing SSL/TLS certificates** using AWS Certificate Manager (ACM). You'll need a domain but you can request a free certificate.
-- **Configuring HTTPS listeners** on the ALB
-- **Automating HTTP to HTTPS redirect** for clients that inadvertently access HTTP endpoints
-- **Allowing traffic in the Security Group of the ALB**
-
-### Step-by-Step Setup
-
-#### 1.1. Request an SSL/TLS Certificate via ACM
+## Request an ACM certificate
 
 1. **Navigate to AWS Certificate Manager (ACM):**  
    In the AWS Management Console, go to ACM in the region where your ALB is deployed.
@@ -34,45 +16,11 @@ Using HTTPS on your ALB guarantees that all client-to-ALB communication is encry
 3. **Certificate Validation:**  
    Ensure that the certificate status becomes **"Issued"** before proceeding.
 
-#### 1.2. Configure the ALB for HTTPS
+## Migrate an existing stack
 
-1. **Create or Modify the ALB Listener:**  
-   - Open the **EC2 Dashboard** and navigate to [Load Balancers](https://console.aws.amazon.com/ec2/home?#LoadBalancers:).
-   - If you already have an ALB, select it; otherwise, create a new ALB.
-   - Under the **Listeners** tab, click **Manage listener** > **Edit Listener**.
-   - Configure the listener protocol to **HTTPS** with port **443**.
-   - Select the certificate you requested from ACM.
+1. Build the patched ARM64 image and push it to private ECR in the stack account and region. Record the digest of the single-platform image. Use a CloudFormation change set to review the new listener, security group and image before deployment.
+2. Provide the ECR repository name and image digest alongside the certificate ARN, its DNS name and the API key secret ARN. See the [deployment instructions](../README.md).
+3. Point the DNS name at the load balancer. Verify certificate trust and the hostname from a client. Configure clients with the HTTPS base URL before sending any credentials.
+4. Retire old HTTP listeners and close any separate port 80 ingress rules. Rotate credentials that crossed an unencrypted connection. Restart the Lambda environments or replace the ECS tasks so they load the new values.
 
-#### 1.3. (Optional) Redirect HTTP Traffic to HTTPS
-
-To enhance security, ensure that any HTTP requests are automatically redirected to HTTPS.
-
-1. **Create an HTTP Listener on Port 80:**
-   - Add a listener on port **80**.
-   - In the listener settings, add a rule to redirect all traffic to port **443** with the protocol changed to **HTTPS**.
-     
-   **Example AWS CLI command for redirection:**
-   ```bash
-   aws elbv2 create-listener \
-       --load-balancer-arn <your-alb-arn> \
-       --protocol HTTP \
-       --port 80 \
-       --default-actions Type=redirect,RedirectConfig="Protocol=https,Port=443,StatusCode=HTTP_301"
-   ```
-
-#### 1.4. Allow traffic in the Security Group of the ALB
-
-1. **Create a Security Group:**
-   - Go to the CloudFormation stack you originally used to deploy, select **Resources** and search for **ProxyALBSecurityGroup**
-   - Click on the Security Group
-   - Edit the Inbound Rules to allow traffic on Port 443 from `0.0.0.0/0` and (optionally) delete the Inbound Rule on Port 80. **Note**: If you delete the rule on port 80, you will need to update the base url to use HTTPS only as it won't redirect HTTP traffic to HTTPS.
-
-Now you should be able to test your application! Use the base url like:
-
-```
-https://<your-domain>/api/v1
-```
-
----
-
-By following the steps outlined in this guide, you can configure a secure environment that uses HTTPS via ALB for encrypted traffic.
+Keep credentials out of source control, build arguments and logs. A missing or blank key prevents startup. Legacy Parameter Store deployments take precedence over Secrets Manager, followed by the local API_KEY environment variable. A failed configured lookup stops startup.
