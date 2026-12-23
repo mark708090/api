@@ -79,30 +79,14 @@ OpenAI 的 API 或 SDK 无缝集成并试用 Amazon Bedrock 的模型,而无需�
 
 **第二步: 部署CloudFormation堆栈**
 
-1. 登录AWS管理控制台,切换到要部署CloudFormation堆栈的区域。
-2. 单击以下按钮在该区域启动CloudFormation堆栈，选择一种方式部署。
-   - **ALB + Lambda**
-
-      [![Launch Stack](assets/launch-stack.png)](https://console.aws.amazon.com/cloudformation/home#/stacks/create/template?stackName=BedrockProxyAPI&templateURL=https://aws-gcr-solutions.s3.amazonaws.com/bedrock-access-gateway/latest/BedrockProxy.template)
-
-   - **ALB + Fargate**
-
-      [![Launch Stack](assets/launch-stack.png)](https://console.aws.amazon.com/cloudformation/home#/stacks/create/template?stackName=BedrockProxyAPI&templateURL=https://aws-gcr-solutions.s3.amazonaws.com/bedrock-access-gateway/latest/BedrockProxyFargate.template)
-3. 单击"下一步"。
-4. 在"指定堆栈详细信息"页面,提供以下信息:
-    - 堆栈名称: 可以根据需要更改名称。
-    - ApiKeySecretArn:输入您用于存储API 密钥的ARN。
-    
-   单击"下一步"。
-5. 在"配置堆栈选项"页面,您可以保留默认设置或根据需要进行自定义。 单击"下一步"。
-6. 在"审核"页面,查看您即将创建的堆栈详细信息。勾选底部的"我确认，AWS CloudFormation 可能创建 IAM 资源。"复选框。 单击"创建堆栈"。
-
-仅此而已 🎉 。部署完成后,点击CloudFormation堆栈,进入"输出"选项卡,你可以从"APIBaseUrl"
-中找到API Base URL,它应该类似于`http://xxxx.xxx.elb.amazonaws.com/api/v1` 这样的格式。
+1. 用本次修改后的源代码构建适用于目标平台的 ARM64 镜像，并推送到同一账户和区域的私有 ECR。Lambda 使用 `src/Dockerfile`，Fargate 使用 `src/Dockerfile_ecs`。记录仓库名与单架构镜像摘要。
+2. 在 CloudFormation 中上传本仓库的 [Lambda 模板](deployment/BedrockProxy.template) 或 [Fargate 模板](deployment/BedrockProxyFargate.template)。
+3. 填写 `ApiKeySecretArn`（第一步的Secrets Manager 密钥 ARN）、`ImageRepository`（仓库名）和 `ImageDigest`（以 `sha256:` 开头的镜像摘要）。将 `ApiDomainName` 设为自己的域名，并在 `CertificateArn` 中填写同一区域内覆盖该域名的已签发 ACM 证书 ARN。
+4. 检查 IAM 权限和变更集，部署后将该域名的 DNS 指向输出中的 `LoadBalancerDnsName`。验证证书后，使用 `APIBaseUrl` 输出中的 HTTPS 地址。更新旧服务时请同步更新客户端，关闭旧的 HTTP 入口，轮换曾经通过 HTTP 发送的密钥。
 
 ### SDK/API使用
 
-你只需要API Key和API Base URL。如果你没有设置自己的密钥,那么默认将使用API Key `bedrock`。
+服务启动前必须配置 API 密钥。浏览器默认只允许同源访问，可通过 `CORS_ORIGINS` 以逗号分隔列出可信来源。
 
 现在,你可以尝试使用代理API了。假设你想测试Claude 3 Sonnet模型,那么使用"anthropic.claude-3-sonnet-20240229-v1:0"作为模型ID。
 
@@ -207,14 +191,17 @@ print(response)
 
 是的,你可以克隆repo并自行构建容器镜像(src/Dockerfile),然后推送到你自己的ECR仓库。 脚本可以参考`scripts/push-to-ecr.sh`。
 
-在部署之前,请在CloudFormation模板中替换镜像仓库URL。
+部署时在堆栈参数中填写 ECR 仓库名和镜像摘要。
 
 ### 我可以在本地运行吗?
 
 是的,你可以在本地运行, 例如在`src` 文件夹下运行：
 
 ```bash
-uvicorn api.app:app --host 0.0.0.0 --port 8000
+read -rsp "API key: " API_KEY
+echo
+API_KEY="$API_KEY" uvicorn api.app:app --host 127.0.0.1 --port 8000
+unset API_KEY
 ```
 
 那么API Base URL应该类似于`http://localhost:8000/api/v1`

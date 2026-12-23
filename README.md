@@ -82,30 +82,16 @@ After creation, you'll see your secret in the Secrets Manager console.  Make not
 
 **Step 2: Deploy the CloudFormation stack**
 
-1. Sign in to AWS Management Console, switch to the region to deploy the CloudFormation Stack to.
-2. Click the following button to launch the CloudFormation Stack in that region. Choose one of the following:
+1. Build this revision for ARM64 using `src/Dockerfile` for Lambda or `src/Dockerfile_ecs` for Fargate. Push the single-platform image to private ECR in the stack account and region. Record its repository name and digest.
+2. Upload the [Lambda template](deployment/BedrockProxy.template) or [Fargate template](deployment/BedrockProxyFargate.template) from this checkout to CloudFormation.
+3. Set `ApiKeySecretArn` to the Secrets Manager ARN from step 1. Supply `ImageRepository` and `ImageDigest` (including the `sha256:` prefix). Set `ApiDomainName` to your DNS name and `CertificateArn` to the ARN of an issued regional ACM certificate covering that name.
+4. Review the IAM permissions and change set. After deploying, point DNS at the `LoadBalancerDnsName` output. Verify the certificate before using the HTTPS `APIBaseUrl`. When migrating, update clients, close the old HTTP endpoint and rotate any keys previously sent over HTTP.
 
-      [<kbd> <br> ALB + Lambda 1-Click Deploy 🚀 <br> </kbd>](https://console.aws.amazon.com/cloudformation/home?#/stacks/quickcreate?templateURL=https://aws-gcr-solutions.s3.amazonaws.com/bedrock-access-gateway/latest/BedrockProxy.template&stackName=BedrockProxyAPI)
-
-      [<kbd> <br> ALB + Fargate 1-Click Deploy 🚀 <br> </kbd>](https://console.aws.amazon.com/cloudformation/home?#/stacks/quickcreate?templateURL=https://aws-gcr-solutions.s3.amazonaws.com/bedrock-access-gateway/latest/BedrockProxyFargate.template&stackName=BedrockProxyAPI)
-3. Click "Next".
-4. On the "Specify stack details" page, provide the following information:
-    - Stack name: Change the stack name if needed.
-    - ApiKeySecretArn: Enter the secret ARN you used for storing the API key. 
-   
-   Click "Next".
-5. On the "Configure stack options" page, you can leave the default settings or customize them according to your needs. Click "Next".
-6. On the "Review" page, review the details of the stack you're about to create. Check the "I acknowledge that AWS CloudFormation might create IAM resources" checkbox at the bottom. Click "Create stack".
-
-That is it! 🎉 Once deployed, click the CloudFormation stack and go to **Outputs** tab, you can find the API Base URL from `APIBaseUrl`, the value should look like `http://xxxx.xxx.elb.amazonaws.com/api/v1`.
-
-### Troubleshooting
-
-If you encounter any issues, please check the [Troubleshooting Guide](./docs/Troubleshooting.md) for more details.
+See the [troubleshooting guide](./docs/Troubleshooting.md) and [TLS migration notes](./docs/Security.md).
 
 ### SDK/API Usage
 
-All you need is the API Key and the API Base URL. If you didn't set up your own key, then the default API Key (`bedrock`) will be used.
+The gateway requires an API key at startup. Browser access defaults to same-origin. To allow additional trusted origins, list them in the comma-separated `CORS_ORIGINS` environment variable.
 
 Now, you can try out the proxy APIs. Let's say you want to test Claude 3 Sonnet model (model ID: `anthropic.claude-3-sonnet-20240229-v1:0`)...
 
@@ -210,14 +196,17 @@ You can use the [Models API](./docs/Usage.md#models-api) to get/refresh a list o
 
 Yes, you can clone the repo and build the container image by yourself (`src/Dockerfile`) and then push to your ECR repo. You can use `scripts/push-to-ecr.sh`
 
-Replace the repo url in the CloudFormation template before you deploy.
+Pass the repository name and image digest as stack parameters.
 
 ### Can I run this locally
 
 Yes, you can run this locally, e.g. run below command under `src` folder:
 
 ```bash
-uvicorn api.app:app --host 0.0.0.0 --port 8000
+read -rsp "API key: " API_KEY
+echo
+API_KEY="$API_KEY" uvicorn api.app:app --host 127.0.0.1 --port 8000
+unset API_KEY
 ```
 
 The API base url should look like `http://localhost:8000/api/v1`.
@@ -253,3 +242,7 @@ See [CONTRIBUTING](CONTRIBUTING.md#security-issue-notifications) for more inform
 ## License
 
 This library is licensed under the MIT-0 License. See the LICENSE file.
+
+### GitHub Actions permissions
+
+Pull requests run offline tests with read-only repository access. The manual release jobs request AWS credentials via OIDC only on the default branch. Restrict the AWS role trust policy to that repository and branch. Template uploads use the bucket's access controls and do not set a public ACL. Grant the intended deployment principals permission to read the templates before releasing.
