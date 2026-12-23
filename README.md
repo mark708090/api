@@ -242,3 +242,7 @@ See [CONTRIBUTING](CONTRIBUTING.md#security-issue-notifications) for more inform
 ## License
 
 This library is licensed under the MIT-0 License. See the LICENSE file.
+
+### GitHub Actions permissions
+
+Pull requests run offline tests with read-only repository access. The manual release jobs request AWS credentials via OIDC only on the default branch. Restrict the AWS role trust policy to that repository and branch. Template uploads use the bucket's access controls and do not set a public ACL. Grant the intended deployment principals permission to read the templates before releasing.
